@@ -26,8 +26,7 @@ class DigitWriterView(ctx: Context, attrs: AttributeSet): View(ctx, attrs) {
     private val bgColor = ResourcesCompat.getColor(resources, R.color.black, null)
     private val drawColor = ResourcesCompat.getColor(resources, R.color.teal_200, null)
 
-    private var allPoints: MutableList<MutableList<Pair<Float, Float>>> = ArrayList()
-    private var pointSegment: MutableList<Pair<Float, Float>> = ArrayList()
+    private val allPoints = mutableListOf<List<Pair<Float, Float>>>()
 
     private val paint = Paint().apply {
         color = drawColor
@@ -41,28 +40,33 @@ class DigitWriterView(ctx: Context, attrs: AttributeSet): View(ctx, attrs) {
         strokeWidth = STROKE_WIDTH
     }
 
-    private var path = Path()
+    private val path = Path()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (::extraBitmap.isInitialized) extraBitmap.recycle()
         extraBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         extraCanvas = Canvas(extraBitmap)
-        extraCanvas.drawColor(bgColor)
+        clear()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawBitmap(extraBitmap, 0f, 0f, null)
+        // Preview the active stroke until it is committed on finger lift.
+        canvas.drawPath(path, paint)
     }
 
     // finger presses down
     private fun touchStart() {
         path.reset()
-        pointSegment.clear()
-        path.moveTo(motionTouchEventX, motionTouchEventY)
         currentX = motionTouchEventX
         currentY = motionTouchEventY
+    }
+
+    private fun extendPath(x: Float, y: Float) {
+        if (path.isEmpty) path.moveTo(currentX, currentY)
+        path.quadTo(currentX, currentY, x, y)
     }
 
     // finger moves
@@ -70,34 +74,43 @@ class DigitWriterView(ctx: Context, attrs: AttributeSet): View(ctx, attrs) {
         val dx = Math.abs(motionTouchEventX - currentX)
         val dy = Math.abs(motionTouchEventY - currentY)
         if (dx >= touchTolerance || dy >= touchTolerance) {
-            // QuadTo() adds a quadratic bezier from the last point,
-            // approaching control point (x1,y1), and ending at (x2,y2).
-            path.quadTo(currentX, currentY, (motionTouchEventX + currentX) / 2, (motionTouchEventY + currentY) / 2)
+            extendPath((motionTouchEventX + currentX) / 2, (motionTouchEventY + currentY) / 2)
             currentX = motionTouchEventX
             currentY = motionTouchEventY
 
-            // add point to current segment being drawn
-            pointSegment.add(Pair(currentX, currentY))
-
-            extraCanvas.drawPath(path, paint)
+            invalidate()
         }
-        invalidate()
     }
 
     // finger comes up
     private fun touchUp() {
-        // add the drawn segment to the set of drawn segments (allPoints)
-        allPoints.add(pointSegment)
+        if (path.isEmpty && currentX == motionTouchEventX && currentY == motionTouchEventY) {
+            extraCanvas.drawPoint(currentX, currentY, paint)
+            allPoints.add(listOf(currentX to currentY))
+        } else {
+            // Finish the curve at the actual lift position, even after a fast swipe.
+            extendPath(motionTouchEventX, motionTouchEventY)
+            extraCanvas.drawPath(path, paint)
+
+            // Path.approximate returns triples of distance fraction, x and y.
+            val samples = path.approximate(0.5f)
+            allPoints.add(List(samples.size / 3) { i ->
+                samples[3 * i + 1] to samples[3 * i + 2]
+            })
+        }
         path.reset()
+        invalidate()
     }
 
-    fun getPoints(): MutableList<MutableList<Pair<Float, Float>>> {
+    fun getPoints(): List<List<Pair<Float, Float>>> {
         return allPoints
     }
 
     fun clear() {
+        path.reset()
         allPoints.clear()
         extraCanvas.drawColor(bgColor)
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -108,6 +121,10 @@ class DigitWriterView(ctx: Context, attrs: AttributeSet): View(ctx, attrs) {
             MotionEvent.ACTION_DOWN -> touchStart()
             MotionEvent.ACTION_MOVE -> touchMove()
             MotionEvent.ACTION_UP -> touchUp()
+            MotionEvent.ACTION_CANCEL -> {
+                path.reset()
+                invalidate()
+            }
         }
 
         return true

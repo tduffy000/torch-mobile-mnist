@@ -14,7 +14,7 @@ class MNISTModel(torch.nn.Module):
             torch.nn.Conv2d(32, 16, 5, 1),
             torch.nn.MaxPool2d(2),
             torch.nn.ReLU(),
-            torch.nn.Dropout2d(0.5),
+            torch.nn.Dropout2d(0.2),
             torch.nn.Flatten(),
             torch.nn.Linear(256, 128),
             torch.nn.ReLU(),
